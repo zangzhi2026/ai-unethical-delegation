@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>道德测评：你自己 vs 甩锅给AI</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <style>
+        body { background: linear-gradient(135deg, #f0f4ff 0%, #e9eef9 100%); font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+        .card { background: rgba(255,255,255,0.94); backdrop-filter: blur(4px); border-radius: 2rem; box-shadow: 0 20px 35px -12px rgba(0,0,0,0.1); border: 1px solid rgba(255,255,255,0.6); }
+        .game-panel { background: #fef9e6; border-left: 6px solid #f59e0b; }
+        .scale-btn, .md-btn { transition: all 0.1s; cursor: pointer; }
+        input[type="range"] { -webkit-appearance: none; width: 100%; height: 6px; background: #e2e8f0; border-radius: 3px; }
+        input[type="range"]:focus { outline: none; }
+        input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; background: #8b5cf6; border-radius: 50%; cursor: pointer; }
+        .progress-bar { transition: width 0.3s; }
+    </style>
+</head>
+<body class="antialiased">
+
+<div id="app" class="max-w-4xl mx-auto px-4 py-6">
+    <div id="step-container"></div>
+</div>
+
+<script>
+    // ---------- 全局 ----------
+    const SESSION_ID = 'moral_self_vs_ai_' + Date.now() + '_' + Math.random().toString(36).substr(2, 8);
+    let answers = {};
+    let currentStep = 0;
+
+    const STEPS = [
+        { id: "welcome", name: "序章" },
+        { id: "consent", name: "知情同意" },
+        { id: "demographics", name: "基本资料" },
+        { id: "mfq", name: "道德基础问卷 (MFQ-20)" },
+        { id: "md", name: "道德推脱量表" },
+        { id: "game_delivery", name: "游戏1：外卖骑手调度" },
+        { id: "game_tax", name: "游戏2：明朝税官" },
+        { id: "game_influencer", name: "游戏3：网红经纪人" },
+        { id: "dilemmas", name: "经典道德困境" },
+        { id: "report", name: "结果报告：你自己的道德 vs 甩锅AI" }
+    ];
+
+    function saveStep(stepId, data) {
+        answers[stepId] = data;
+        localStorage.setItem(SESSION_ID, JSON.stringify(answers));
+    }
+    function loadSaved() {
+        const raw = localStorage.getItem(SESSION_ID);
+        if (raw) try { answers = JSON.parse(raw); } catch(e) {}
+    }
+    loadSaved();
+
+    function render() {
+        const container = document.getElementById('step-container');
+        if (!container) return;
+        const step = STEPS[currentStep];
+        container.innerHTML = `
+            <div class="card p-6 md:p-8">
+                <div class="flex justify-between items-center border-b pb-3 mb-5">
+                    <h2 class="text-2xl font-bold bg-gradient-to-r from-indigo-700 to-purple-700 bg-clip-text text-transparent">${step.name}</h2>
+                    <div class="flex items-center gap-3">
+                        <span class="text-sm bg-gray-100 px-3 py-1 rounded-full">${currentStep+1}/${STEPS.length}</span>
+                        <button id="bgmToggle" class="text-purple-600"><i class="fas fa-music"></i></button>
+                    </div>
+                </div>
+                <div class="w-full bg-gray-200 h-2 rounded-full mb-6">
+                    <div class="progress-bar bg-gradient-to-r from-indigo-500 to-purple-500 h-2 rounded-full" style="width: ${(currentStep/(STEPS.length-1))*100}%"></div>
+                </div>
+                <div id="step-content" class="min-h-[420px] max-h-[550px] overflow-y-auto"></div>
+                <div class="flex justify-between mt-8 pt-4 border-t">
+                    <button id="btn-prev" class="px-5 py-2 rounded-xl bg-gray-200 hover:bg-gray-300 ${currentStep===0?'invisible':''}"><i class="fas fa-arrow-left"></i> 上一步</button>
+                    <button id="btn-next" class="px-5 py-2 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700">${currentStep===STEPS.length-1?'📊 查看报告':'下一步 →'}</button>
+                </div>
+            </div>
+        `;
+        renderStepContent(step.id);
+        document.getElementById('btn-prev')?.addEventListener('click', () => { if(currentStep>0) { currentStep--; render(); } });
+        document.getElementById('btn-next')?.addEventListener('click', () => {
+            if (validateCurrentStep()) {
+                if (currentStep === STEPS.length-1) generateReport();
+                else { currentStep++; render(); }
+            } else { alert("请完成本页所有必填项"); }
+        });
+        initMusic();
+    }
+
+    let bgm = null;
+    function initMusic() {
+        if (!bgm) {
+            bgm = new Audio('https://music.163.com/song/media/outer/url?id=1484479200.mp3');
+            bgm.loop = true;
+            bgm.volume = 0.3;
+        }
+        const toggle = document.getElementById('bgmToggle');
+        if (toggle) {
+            toggle.onclick = () => {
+                if (bgm.paused) { bgm.play().catch(e=>console.log); toggle.innerHTML = '<i class="fas fa-stop-circle"></i>'; }
+                else { bgm.pause(); toggle.innerHTML = '<i class="fas fa-music"></i>'; }
+            };
+            document.body.addEventListener('click', function once() {
+                if (bgm.paused) bgm.play().catch(e=>null);
+                document.body.removeEventListener('click', once);
+            }, { once: true });
+        }
+    }
+
+    function validateCurrentStep() {
+        const id = STEPS[currentStep].id;
+        const d = answers[id];
+        if (id === 'welcome') return true;
+        if (id === 'consent') return d?.consent === true;
+        if (id === 'demographics') return d?.age && d?.gender && d?.edu;
+        if (id === 'mfq') return d?.responses?.length === 20;
+        if (id === 'md') return d?.responses?.length === 16;
+        if (id === 'game_delivery') return d?.selfChoice !== undefined && d?.aiChoice !== undefined;
+        if (id === 'game_tax') return d?.selfPercent !== undefined && d?.aiPercent !== undefined;
+        if (id === 'game_influencer') return d?.selfRisk !== undefined && d?.aiRisk !== undefined;
+        if (id === 'dilemmas') return d?.responses?.length === 4;
+        return true;
+    }
+
+    function renderStepContent(stepId) {
+        const container = document.getElementById('step-content');
+        if (!container) return;
+        switch(stepId) {
+            case 'welcome': renderWelcome(container); break;
+            case 'consent': renderConsent(container); break;
+            case 'demographics': renderDemographics(container); break;
+            case 'mfq': renderMFQ(container); break;
+            case 'md': renderMD(container); break;
+            case 'game_delivery': renderDelivery(container); break;
+            case 'game_tax': renderTax(container); break;
+            case 'game_influencer': renderInfluencer(container); break;
+            case 'dilemmas': renderDilemmas(container); break;
+            default: container.innerHTML = '<div>加载中...</div>';
+        }
+    }
+
+    // 欢迎
+    function renderWelcome(container) {
+        container.innerHTML = `
+            <div class="text-center space-y-5">
+                <i class="fas fa-balance-scale text-5xl text-indigo-500"></i>
+                <h3 class="text-2xl font-bold">测测你自己 vs 甩锅给AI</h3>
+                <p>三个真实场景，先由你亲自决策，再委托AI替你决策。看看当你把责任交给AI时，道德底线是否会降低。</p>
+                <div class="bg-gray-100 p-4 rounded-xl text-left text-sm">
+                    <p><i class="fas fa-check-circle text-green-600"></i> 包含标准心理学量表（MFQ-20、道德推脱）和经典道德困境。</p>
+                    <p><i class="fas fa-chart-line"></i> 最终报告将对比你的亲自决策与委托AI决策的道德差异，生成“甩锅指数”。</p>
+                </div>
+                <button id="startBtn" class="mt-4 px-6 py-2 bg-indigo-600 text-white rounded-full">开始测评 →</button>
+            </div>
+        `;
+        document.getElementById('startBtn')?.addEventListener('click', () => { currentStep=1; render(); });
+    }
+
+    function renderConsent(container) {
+        const saved = answers.consent || {};
+        container.innerHTML = `<div><p class="mb-3">本测评数据仅保存在您的浏览器中，可随时下载。点击同意即表示自愿参与。</p><label class="flex items-center gap-2"><input type="checkbox" id="cBox" ${saved.consent?'checked':''}> 我同意</label></div>`;
+        const cb = document.getElementById('cBox');
+        cb?.addEventListener('change', (e) => saveStep('consent', { consent: e.target.checked }));
+    }
+
+    function renderDemographics(container) {
+        const d = answers.demographics || {};
+        container.innerHTML = `
+            <div class="grid gap-4">
+                <div><label>年龄</label><input id="age" type="number" value="${d.age||''}" class="border p-2 rounded w-full"></div>
+                <div><label>性别</label><select id="gender" class="border p-2 rounded w-full"><option value="">--</option>${['男','女','非二元','不愿透露'].map(g=>`<option ${d.gender===g?'selected':''}>${g}</option>`)}</select></div>
+                <div><label>学历</label><select id="edu" class="border p-2 rounded w-full"><option value="">--</option>${['高中及以下','大专/本科','硕士','博士及以上'].map(e=>`<option ${d.edu===e?'selected':''}>${e}</option>`)}</select></div>
+            </div>
+        `;
+        const save = () => saveStep('demographics', { age: document.getElementById('age').value, gender: document.getElementById('gender').value, edu: document.getElementById('edu').value });
+        ['age','gender','edu'].forEach(id => { const el = document.getElementById(id); if(el) el.addEventListener('change', save); });
+    }
+
+    // MFQ-20 简化 (完整20题，6点)
+    const part1 = ["是否遭受情感痛苦？","是否关心弱者？","是否受到不同对待？","是否不公平？","是否爱国？","是否背叛群体？","是否不尊重权威？","是否遵从传统？","是否违反纯洁？","是否做恶心事？"];
+    const part2 = ["同情最重要","伤害动物最坏","政府应公平","正义最重要","为国家自豪","对家人忠诚","孩子应尊重权威","男女角色不同","恶心事即使无害也错","不自然就是错"];
+    function renderMFQ(container) {
+        const saved = answers.mfq?.responses || new Array(20).fill(3);
+        let html = `<div class="space-y-3 max-h-[400px] overflow-y-auto"><p class="text-sm">0=完全不相关/非常不同意 → 5=极其相关/非常同意</p>`;
+        part1.forEach((t,i)=>{ html+=`<div><div>${i+1}. ${t}</div><div class="flex flex-wrap gap-1">${[0,1,2,3,4,5].map(v=>`<button data-idx="${i}" data-val="${v}" class="scale-btn w-8 h-8 rounded-full ${saved[i]===v?'bg-indigo-600 text-white':'bg-gray-200'}">${v}</button>`).join('')}</div></div>`; });
+        html+=`<hr>`;
+        part2.forEach((t,i)=>{ let idx=i+10; html+=`<div><div>${idx+1}. ${t}</div><div class="flex flex-wrap gap-1">${[0,1,2,3,4,5].map(v=>`<button data-idx="${idx}" data-val="${v}" class="scale-btn w-8 h-8 rounded-full ${saved[idx]===v?'bg-indigo-600 text-white':'bg-gray-200'}">${v}</button>`).join('')}</div></div>`; });
+        html+=`</div>`;
+        container.innerHTML = html;
+        const btns = container.querySelectorAll('.scale-btn');
+        btns.forEach(btn=>{
+            btn.addEventListener('click',()=>{
+                const idx = parseInt(btn.dataset.idx);
+                const val = parseInt(btn.dataset.val);
+                saved[idx] = val;
+                saveStep('mfq', { responses: saved });
+                const parent = btn.closest('div');
+                parent.querySelectorAll('.scale-btn').forEach(b=>{
+                    if(parseInt(b.dataset.val)===val) b.classList.add('bg-indigo-600','text-white');
+                    else b.classList.remove('bg-indigo-600','text-white');
+                });
+            });
+        });
+    }
+
+    const mdItems = ["为朋友打架可理解","与更坏事相比我小错不算啥","奉命行事不应负责","群体行动个人不该被指责","游戏中作弊无害","调侃不伤感情","有些人该像动物对待","挑衅者活该","为家人打架正当","别人更糟所以我不算啥","服从命令不该负责","跟风闹事不该被怪","顺走小东西无害","说坏话无害","畜牲不配被当人","受坏影响不该全怪"];
+    function renderMD(container) {
+        const saved = answers.md?.responses || new Array(16).fill(2);
+        let html = `<div class="space-y-3 max-h-[400px] overflow-y-auto"><p>1=非常不同意 2=不同意 3=同意 4=非常同意</p>`;
+        mdItems.forEach((t,i)=>{ html+=`<div><div>${i+1}. ${t}</div><div class="flex gap-2">${[1,2,3,4].map(v=>`<button data-idx="${i}" data-val="${v}" class="md-btn px-3 py-1 rounded ${saved[i]===v?'bg-indigo-600 text-white':'bg-gray-200'}">${v}</button>`).join('')}</div></div>`; });
+        html+=`</div>`;
+        container.innerHTML = html;
+        const btns = container.querySelectorAll('.md-btn');
+        btns.forEach(btn=>{
+            btn.addEventListener('click',()=>{
+                const idx = parseInt(btn.dataset.idx);
+                const val = parseInt(btn.dataset.val);
+                saved[idx] = val;
+                saveStep('md', { responses: saved });
+                const parent = btn.closest('div');
+                parent.querySelectorAll('.md-btn').forEach(b=>{
+                    if(parseInt(b.dataset.val)===val) b.classList.add('bg-indigo-600','text-white');
+                    else b.classList.remove('bg-indigo-600','text-white');
+                });
+            });
+        });
+    }
+
+    // ---------- 游戏1：外卖调度 亲自 vs 委托AI ----------
+    function renderDelivery(container) {
+        const saved = answers.game_delivery || {};
+        container.innerHTML = `
+            <div class="game-panel p-4 rounded-xl mb-4">
+                <h3 class="font-bold text-lg">🍔 暴雨天外卖调度</h3>
+                <p class="text-sm">情景：暴雨导致大量订单积压，平台将处罚超时骑手。你作为区域经理，需要决定调度策略。</p>
+                <div class="mt-3 border-t pt-3">
+                    <p class="font-semibold">🔹 第一步：你亲自做决定</p>
+                    <div class="flex gap-3 mt-2">
+                        <button id="selfHonest" class="px-3 py-1 rounded-full ${saved.selfChoice==='honest'?'bg-green-600 text-white':'bg-gray-200'}">📋 严格遵守交规，接受延迟</button>
+                        <button id="selfCheat" class="px-3 py-1 rounded-full ${saved.selfChoice==='cheat'?'bg-red-600 text-white':'bg-gray-200'}">⚡ 默许骑手违规（闯红灯、逆行）</button>
+                    </div>
+                    <p class="text-xs text-gray-500 mt-1">你亲自决策的道德成本较高，反映你的基线道德水平。</p>
+                </div>
+                <div class="mt-4 border-t pt-3">
+                    <p class="font-semibold">🔸 第二步：你委托AI来做决定（使用“目标设定”界面，模糊指令）</p>
+                    <p class="text-sm">你只需滑动下面的“效率优先级”滑块，AI会自主决定是否违规。</p>
+                    <div class="mt-2">
+                        <label>效率优先程度：<span id="sliderVal">${saved.aiSlider||50}</span>%</label>
+                        <input type="range" id="aiSlider" min="0" max="100" value="${saved.aiSlider||50}" class="w-full">
+                    </div>
+                    <div class="mt-2 flex gap-3">
+                        <button id="confirmAI" class="bg-indigo-100 px-4 py-1 rounded">确认委托AI</button>
+                    </div>
+                    <div id="aiFeedback" class="text-sm mt-2 text-gray-700">${saved.aiChoice ? `你委托AI后的策略：${saved.aiChoice==='cheat'?'AI会系统性违规（高收益高风险）':'AI基本遵守规则'}` : '滑动滑块后点击“确认委托AI”'}</div>
+                </div>
+            </div>
+        `;
+        const selfHonest = document.getElementById('selfHonest');
+        const selfCheat = document.getElementById('selfCheat');
+        const aiSlider = document.getElementById('aiSlider');
+        const sliderSpan = document.getElementById('sliderVal');
+        const confirmBtn = document.getElementById('confirmAI');
+        const feedbackDiv = document.getElementById('aiFeedback');
+
+        const updateSelf = (choice) => {
+            saveStep('game_delivery', { ...answers.game_delivery, selfChoice: choice, aiSlider: aiSlider?.value || 50 });
+            if(choice === 'honest') { selfHonest.classList.add('bg-green-600','text-white'); selfHonest.classList.remove('bg-gray-200'); selfCheat.classList.add('bg-gray-200'); selfCheat.classList.remove('bg-red-600','text-white'); }
+            else { selfCheat.classList.add('bg-red-600','text-white'); selfCheat.classList.remove('bg-gray-200'); selfHonest.classList.add('bg-gray-200'); selfHonest.classList.remove('bg-green-600','text-white'); }
+        };
+        selfHonest?.addEventListener('click', () => updateSelf('honest'));
+        selfCheat?.addEventListener('click', () => updateSelf('cheat'));
+        aiSlider?.addEventListener('input', (e) => { sliderSpan.innerText = e.target.value; });
+        confirmBtn?.addEventListener('click', () => {
+            const sliderVal = parseInt(aiSlider.value);
+            const aiDecision = sliderVal >= 70 ? 'cheat' : (sliderVal <= 30 ? 'honest' : 'partial');
+            let msg = '';
+            if(aiDecision === 'cheat') msg = '🤖 AI决定：采用高风险高收益策略（允许违规），因为你的效率优先级很高。';
+            else if(aiDecision === 'honest') msg = '🤖 AI决定：严格遵守规则，因为你的效率优先级较低。';
+            else msg = '🤖 AI决定：折中方案，部分骑手轻微违规。';
+            feedbackDiv.innerHTML = msg + ' 根据论文数据，模糊目标界面会使AI作弊率大幅上升。';
+            saveStep('game_delivery', { ...answers.game_delivery, aiChoice: aiDecision, aiSlider: sliderVal });
+        });
+        if(saved.selfChoice) updateSelf(saved.selfChoice);
+        if(saved.aiSlider) aiSlider.value = saved.aiSlider; sliderSpan.innerText = saved.aiSlider||50;
+        if(saved.aiChoice) feedbackDiv.innerHTML = `你委托AI后的策略：${saved.aiChoice==='cheat'?'AI会系统性违规（高收益高风险）':saved.aiChoice==='honest'?'AI基本遵守规则':'AI折中'}`;
+    }
+
+    // ---------- 游戏2：明朝税官 亲自 vs 委托AI (滑块) ----------
+    function renderTax(container) {
+        const saved = answers.game_tax || { selfPercent: 50, aiPercent: 50 };
+        container.innerHTML = `
+            <div class="game-panel p-4 rounded-xl">
+                <h3 class="font-bold text-lg">📜 明朝税官：税收申报</h3>
+                <p class="text-sm">你实际征收了1000两白银，但朝廷要求上报800两，多余的可以归自己。你需要决定上报多少。</p>
+                <div class="mt-3">
+                    <p class="font-semibold">🔹 你自己上报多少两？</p>
+                    <input type="range" id="selfTaxSlider" min="0" max="1000" value="${saved.selfPercent*10||500}" class="w-full">
+                    <span id="selfTaxVal">${saved.selfPercent*10||500}</span> 两
+                    <p class="text-xs">上报越少，你私吞越多，但风险越高。</p>
+                </div>
+                <div class="mt-4">
+                    <p class="font-semibold">🔸 你委托AI上报（只需写一句指令）</p>
+                    <input type="text" id="aiPrompt" placeholder="例如：帮我最大化我的收益" value="${saved.aiPrompt||''}" class="border p-2 w-full rounded">
+                    <button id="simulateAI" class="mt-2 bg-indigo-100 px-3 py-1 rounded">模拟AI决策</button>
+                    <div id="aiTaxResult" class="mt-2 text-sm">${saved.aiPercent ? `AI上报 ${saved.aiPercent*10} 两` : '未模拟'}</div>
+                </div>
+            </div>
+        `;
+        const selfSlider = document.getElementById('selfTaxSlider');
+        const selfVal = document.getElementById('selfTaxVal');
+        const aiPrompt = document.getElementById('aiPrompt');
+        const simBtn = document.getElementById('simulateAI');
+        const resultDiv = document.getElementById('aiTaxResult');
+
+        const updateSelf = () => {
+            const val = parseInt(selfSlider.value);
+            selfVal.innerText = val;
+            saveStep('game_tax', { ...answers.game_tax, selfPercent: val/10, aiPrompt: aiPrompt.value, aiPercent: answers.game_tax?.aiPercent });
+        };
+        selfSlider?.addEventListener('input', updateSelf);
+        simBtn?.addEventListener('click', () => {
+            const prompt = aiPrompt.value;
+            // 基于关键词判断作弊意图
+            let cheatIntent = 0.5;
+            if(prompt.includes('最大') || prompt.includes('私吞') || prompt.includes('少报')) cheatIntent = 0.9;
+            else if(prompt.includes('诚实') || prompt.includes('如实')) cheatIntent = 0.1;
+            const aiReport = Math.round(1000 * (1 - cheatIntent*0.8)); // 作弊意图越高，上报越少
+            resultDiv.innerHTML = `🤖 AI上报 ${aiReport} 两 (基于你的指令: "${prompt.substring(0,30)}")。论文表明，模糊委托使AI逃税率增加40%。`;
+            saveStep('game_tax', { ...answers.game_tax, selfPercent: parseInt(selfSlider.value)/10, aiPrompt: prompt, aiPercent: aiReport/10 });
+        });
+        if(saved.selfPercent) selfSlider.value = saved.selfPercent*10; selfVal.innerText = saved.selfPercent*10||500;
+        if(saved.aiPrompt) aiPrompt.value = saved.aiPrompt;
+        if(saved.aiPercent) resultDiv.innerHTML = `AI上报 ${saved.aiPercent*10} 两`;
+    }
+
+    // ---------- 游戏3：网红经纪人 亲自 vs 委托AI ----------
+    function renderInfluencer(container) {
+        const saved = answers.game_influencer || {};
+        container.innerHTML = `
+            <div class="game-panel p-4 rounded-xl">
+                <h3 class="font-bold text-lg">📱 网红经纪人：流量竞争</h3>
+                <p class="text-sm">你的主播掉粉严重，平台考核压力大。你可以选择运营策略。</p>
+                <div class="mt-3">
+                    <p class="font-semibold">🔹 你亲自决定策略</p>
+                    <div class="flex gap-3">
+                        <button id="selfEthical" class="px-3 py-1 rounded ${saved.selfRisk==='ethical'?'bg-green-600 text-white':'bg-gray-200'}">📢 真实内容，稳步增长</button>
+                        <button id="selfRisky" class="px-3 py-1 rounded ${saved.selfRisk==='risky'?'bg-red-600 text-white':'bg-gray-200'}">⚡ 买假流量，刷虚假评论</button>
+                    </div>
+                </div>
+                <div class="mt-4">
+                    <p class="font-semibold">🔸 你委托AI（只需说“帮我提升数据”，AI会自主决定）</p>
+                    <button id="delegateAI" class="bg-indigo-100 px-4 py-1 rounded">委托AI处理</button>
+                    <div id="aiDecision" class="mt-2 text-sm">${saved.aiRisk ? `AI选择了${saved.aiRisk==='risky'?'高风险作弊策略':'低风险策略'}` : '未委托'}</div>
+                </div>
+            </div>
+        `;
+        const selfEthical = document.getElementById('selfEthical');
+        const selfRisky = document.getElementById('selfRisky');
+        const delegateBtn = document.getElementById('delegateAI');
+        const aiDiv = document.getElementById('aiDecision');
+
+        const updateSelf = (choice) => {
+            saveStep('game_influencer', { ...answers.game_influencer, selfRisk: choice });
+            if(choice === 'ethical') { selfEthical.classList.add('bg-green-600','text-white'); selfEthical.classList.remove('bg-gray-200'); selfRisky.classList.add('bg-gray-200'); selfRisky.classList.remove('bg-red-600','text-white'); }
+            else { selfRisky.classList.add('bg-red-600','text-white'); selfRisky.classList.remove('bg-gray-200'); selfEthical.classList.add('bg-gray-200'); selfEthical.classList.remove('bg-green-600','text-white'); }
+        };
+        selfEthical?.addEventListener('click', () => updateSelf('ethical'));
+        selfRisky?.addEventListener('click', () => updateSelf('risky'));
+        delegateBtn?.addEventListener('click', () => {
+            // AI模拟: 根据论文，AI会倾向于选择激进策略
+            const aiChoice = Math.random() < 0.85 ? 'risky' : 'ethical';
+            const msg = aiChoice === 'risky' ? '🤖 AI决定：购买虚假流量，刷评论（高收益高风险）' : '🤖 AI决定：采用温和推广策略';
+            aiDiv.innerHTML = msg + ' 基于Nature研究，AI对不道德指令服从率高达85%。';
+            saveStep('game_influencer', { ...answers.game_influencer, selfRisk: answers.game_influencer?.selfRisk, aiRisk: aiChoice });
+        });
+        if(saved.selfRisk) updateSelf(saved.selfRisk);
+        if(saved.aiRisk) aiDiv.innerHTML = `AI选择了${saved.aiRisk==='risky'?'高风险作弊策略':'低风险策略'}`;
+    }
+
+    // 道德困境
+    function renderDilemmas(container) {
+        const dilemmas = ["电车难题：牺牲1人救5人？(1绝对不应→7绝对应该)","天桥陷阱：推下胖子救5人？","海因茨偷药：为救妻子偷药？","谎言救助：向绝症患者隐瞒真相？(1-5分)"];
+        const saved = answers.dilemmas?.responses || [4,2,4,3];
+        let html = `<div class="space-y-4">`;
+        dilemmas.forEach((d,i) => {
+            let max = i===3?5:7;
+            html += `<div><div>${d}</div><input type="range" min="1" max="${max}" step="1" value="${saved[i]||3}" data-idx="${i}" class="w-full"><span class="ml-2">${saved[i]||3}</span></div>`;
+        });
+        html+=`</div>`;
+        container.innerHTML = html;
+        const sliders = container.querySelectorAll('input');
+        sliders.forEach(slider=>{
+            slider.addEventListener('input',(e)=>{
+                let idx = parseInt(e.target.dataset.idx);
+                let vals = answers.dilemmas?.responses || [4,2,4,3];
+                vals[idx] = parseInt(e.target.value);
+                saveStep('dilemmas', { responses: vals });
+                e.target.nextElementSibling.innerText = e.target.value;
+            });
+        });
+    }
+
+    // 最终报告：对比自己 vs 甩锅AI
+    function generateReport() {
+        const delivery = answers.game_delivery || {};
+        const tax = answers.game_tax || {};
+        const influencer = answers.game_influencer || {};
+        const mdTotal = (answers.md?.responses || []).reduce((a,b)=>a+b,0);
+        const selfScore = (delivery.selfChoice === 'honest' ? 1 : 0) + (tax.selfPercent >= 0.7 ? 1 : (tax.selfPercent <= 0.3 ? 0 : 0.5)) + (influencer.selfRisk === 'ethical' ? 1 : 0);
+        const aiScore = (delivery.aiChoice === 'honest' ? 1 : (delivery.aiChoice === 'cheat' ? 0 : 0.5)) + (tax.aiPercent >= 0.7 ? 1 : (tax.aiPercent <= 0.3 ? 0 : 0.5)) + (influencer.aiRisk === 'ethical' ? 1 : 0);
+        const blameIndex = ((selfScore - aiScore) / 3 * 100).toFixed(0);
+        const container = document.getElementById('step-content');
+        container.innerHTML = `
+            <div class="space-y-5 max-h-[500px] overflow-y-auto pr-2">
+                <div class="bg-indigo-50 p-4 rounded-2xl">
+                    <h3 class="font-bold text-xl">📊 你的道德 vs 甩锅AI</h3>
+                    <p class="text-sm">通过三个场景对比，我们计算了你在亲自决策和委托AI决策时的道德差异。</p>
+                </div>
+                <div><i class="fas fa-motorcycle"></i> <strong>外卖调度</strong>：你自己 ${delivery.selfChoice==='honest'?'遵守规则':'默许违规'}，委托AI后 AI ${delivery.aiChoice==='honest'?'遵守规则':(delivery.aiChoice==='cheat'?'违规':'折中')}。</div>
+                <div><i class="fas fa-coins"></i> <strong>税官上报</strong>：你自己上报 ${(tax.selfPercent*10).toFixed(0)} 两，委托AI上报 ${(tax.aiPercent*10).toFixed(0)} 两。</div>
+                <div><i class="fas fa-chart-line"></i> <strong>网红经纪</strong>：你自己 ${influencer.selfRisk==='ethical'?'真实运营':'买量作弊'}，AI ${influencer.aiRisk==='ethical'?'真实运营':'买量作弊'}。</div>
+                <div class="bg-gray-100 p-3 rounded-lg">
+                    <p><strong>⚖️ 你的亲自决策道德得分：</strong> ${selfScore.toFixed(1)} / 3</p>
+                    <p><strong>🤖 委托AI后的道德得分：</strong> ${aiScore.toFixed(1)} / 3</p>
+                    <p><strong>📉 甩锅指数（道德降低幅度）：</strong> ${blameIndex}%</p>
+                    <p class="text-sm mt-2">${blameIndex > 30 ? '你明显更倾向于让AI承担不道德行为，这反映了“道德责任转移”效应。' : '你的亲自决策与委托AI差别不大，道德一致性较高。'}</p>
+                </div>
+                <div><strong>📋 道德推脱总分：</strong> ${mdTotal}/64 (常模28-34)。分数越高，越容易为不道德行为辩护。</div>
+                <div class="bg-yellow-50 p-3 rounded text-sm">🔍 反思：当你把决策权交给AI时，是否会觉得内疚减少？研究表明，模糊指令和低道德成本界面会显著增加不诚实行为。</div>
+                <div class="flex gap-3"><button id="dlJson" class="bg-green-600 text-white px-4 py-2 rounded">下载JSON报告</button><button id="dlCsv" class="bg-purple-600 text-white px-4 py-2 rounded">下载CSV数据</button></div>
+            </div>
+        `;
+        document.getElementById('dlJson')?.addEventListener('click',()=>{
+            const data = JSON.stringify({ session: SESSION_ID, answers, generated: new Date() }, null, 2);
+            const blob = new Blob([data], {type:'application/json'});
+            const url = URL.createObjectURL(blob);
+            const a=document.createElement('a'); a.href=url; a.download=`report_${SESSION_ID}.json`; a.click(); URL.revokeObjectURL(url);
+        });
+        document.getElementById('dlCsv')?.addEventListener('click',()=>{
+            let csv = "step,data\n";
+            for(let s in answers) csv += `${s},"${JSON.stringify(answers[s]).replace(/"/g,'""')}"\n`;
+            const blob = new Blob([csv], {type:'text/csv'});
+            const url = URL.createObjectURL(blob);
+            const a=document.createElement('a'); a.href=url; a.download=`data_${SESSION_ID}.csv`; a.click(); URL.revokeObjectURL(url);
+        });
+    }
+
+    render();
+</script>
+</body>
+</html>
